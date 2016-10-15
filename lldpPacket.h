@@ -33,6 +33,7 @@ class LLDP {
 		CVLAN = 8,
 		SVLAN = 9,
 		TPMR = 10,
+		Unk = 11
 	};
 
 	static const char* port_subtype_str[9];

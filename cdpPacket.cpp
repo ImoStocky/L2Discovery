@@ -11,8 +11,40 @@
 #include <cstring>
 #include <err.h>
 #include <net/ethernet.h>
+#include <map>
 
 #include "cdpPacket.h"
+
+const char* CDP::cap_enum_str[9]={
+"Router",
+"Transparent Bridge",
+"Source Route Bridge",
+"Switch",
+"Host",
+"IGMP capable",
+"Repeater",
+"Unknown",
+""
+};
+
+const std::map<enum CDP::TLV, const char* > CDP::tlv_name = {
+	{TLV_ALL, ""},
+	{TLV_DEV_ID, "Device-id"},
+	{TLV_ADDR, "Address"},
+	{TLV_PORT_ID, "Port-id"},
+    {TLV_CAP, "Capabilities"},
+    {TLV_SOFT_VER, "Software version"},
+    {TLV_PLATFORM, "Platform"},
+    {TLV_IP_PREFIX, "IP Prefixes"},
+    {TLV_HELLO, "Hello Protocol"}, //TODO
+    {TLV_VTP_MGMT, "VTP Management Domain"},
+    {TLV_NATIVE_VLAN, "Native VLAN"},
+    {TLV_DUPLEX, "Duplex"},
+    {TLV_LOCATION, "Location"},
+    {TLV_TRUST_BITMAP, "Trust Bitmap"},
+    {TLV_UNTRUSTED_PORT_COS, "Untrusted Port CoS"},
+    {TLV_MGMT_ADDR, "Management Address"}
+};
 
 struct llc_header {
 	uint8_t DSAP;
@@ -212,69 +244,57 @@ void CDP::printPacket(const char *data, enum TLV spec)
 
 	while((char*)tlv < ((char*)&packet->tlv)+len) {
 
-		printf(ind);
 		if(spec == ntohs(tlv->type) || spec == TLV_ALL) {
+			printf("%s (0x%hx):\n", tlv_name.at((enum CDP::TLV)ntohs(tlv->type)), ntohs(tlv->type));
+			printf(ind);
 			switch (ntohs(tlv->type)){
 			case TLV_ADDR:
-				printf("Address (0x%hx): ", ntohs(tlv->type));
 				//For some reason if output is grepped, address type changes to unknown
 				print_address_tlv(tlv);
 				break;
 			case TLV_MGMT_ADDR:
-				printf("Management addresses (0x%hx): ", ntohs(tlv->type));
 				//For some reason if output is grepped, address type changes to unknown
 				print_address_tlv(tlv);
 				break;
 			case TLV_CAP:
-				printf("Capabilities (0x%hx): ", ntohs(tlv->type));
 				printf("%lu - ??", get_tlv_number(tlv));
 				break;
 			case TLV_DEV_ID:
-				printf("Device-id (0x%hx): ", ntohs(tlv->type));
 				print_tlv_str(tlv);
 				break;
 			case TLV_DUPLEX:
-				printf("Duplex (0x%hx): ", ntohs(tlv->type));
 				printf("%lu - %s", get_tlv_number(tlv), get_tlv_number(tlv) ? "Full" : "Half");
 				break;
 			case TLV_IP_PREFIX:
-				printf("IP prefix (0x%hx): ", ntohs(tlv->type));
 				print_prefixes_tlv(tlv);
 				break;
 			case TLV_LOCATION:
-				printf("Location (0x%hx): ", ntohs(tlv->type));
 				printf("Data dump: ");
 				print_raw((char*)(tlv+1), ntohs(tlv->length));
 				break;
 			case TLV_NATIVE_VLAN:
-				printf("Native VLAN (0x%hx): ", ntohs(tlv->type));
 				printf("Data dump: ");
 				print_raw((char*)(tlv+1), ntohs(tlv->length));
 				break;
 			case TLV_PLATFORM:
-				printf("Platform (0x%hx): ", ntohs(tlv->type));
 				print_tlv_str(tlv);
 				break;
 			case TLV_PORT_ID:
-				printf("Port-id (0x%hx): ", ntohs(tlv->type));
 				print_tlv_str(tlv);
 				break;
 			case TLV_SOFT_VER:
-				printf("Version (0x%hx): \n", ntohs(tlv->type));
 				print_tlv_str(tlv);
 				break;
 			case TLV_VTP_MGMT:
-				printf("VTP Management Domain (0x%hx): ", ntohs(tlv->type));
 				print_tlv_str(tlv);
 				break;
 			default:
-				printf("Unknown (0x%hx): Data dump: ", ntohs(tlv->type));
+				printf("Data dump: ");
 				print_raw((char*)(tlv+1), ntohs(tlv->length));
 			}
+			printf("\n");
 		}
 		tlv = (cdp_tlv*) (((u_char*)tlv) + ntohs(tlv->length));
-
-		printf("\n");
 	}
 }
 

@@ -6,23 +6,13 @@
 #define MYL2MONITOR_CDPPACKET_H
 
 #include <vector>
-
+#include <map>
 
 class CDP {
-	const char cap_enum_str[9][20]={
-		"Router",
-		"Transparent Bridge",
-		"Source Route Bridge",
-		"Switch",
-		"Host",
-		"IGMP capable",
-		"Repeater",
-		"Unknown",
-		""
-	};
+	static const char* cap_enum_str[9];
 
 	enum TLV {
-		TLV_ALL = 0xffff,
+		TLV_ALL = 0x0,
 		TLV_DEV_ID = 0x0001,
 		TLV_ADDR = 0x0002,
 		TLV_PORT_ID = 0x0003,
@@ -40,10 +30,12 @@ class CDP {
 		TLV_MGMT_ADDR = 0x0016,
 	};
 
-	static constexpr const char* ind =  "    ";
+	static const std::map<enum TLV, const char* > tlv_name;
 	std::vector<char> data;
 
 public:
+	static constexpr const char* ind =  "    ";
+
 	static void printPacket(const char *data, enum TLV spec = TLV_ALL);
 
 };

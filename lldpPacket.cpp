@@ -44,7 +44,7 @@ const char* LLDP::capability_str[12]={
 	"CVLAN",
 	"SVLAN",
 	"TPMR",
-	"",
+	"Unknown",
 };
 
 const std::map<enum LLDP::TLV, const char* > LLDP::tlv_name = {
@@ -168,10 +168,6 @@ void LLDP::print_chasis_id(struct lldp_tlv *base)
 	printf(ind);
 	printf("Chasis Id Subtype: %s (%hhu) ",
 		   LLDP::chasis_subtype_str[chasis->subtype < 8 ? chasis->subtype : 8], chasis->subtype);
-	if(chasis->subtype == 4) {
-	} else {
-		printf("Chasis Id Subtype: (%hhu) ", chasis->subtype);
-	}
 	print_raw((char*)&chasis->data[0], x.length-1);
 }
 
@@ -179,8 +175,17 @@ void LLDP::print_capabilities(struct lldp_tlv *base)
 {
 	struct lldp_tlv x;
 	x.data = ntohs(base->data);
-	uint32_t* cap = (uint32_t*)(base + 1);
-
+	uint16_t* tmp = ((uint16_t*)(base + 1));
+	uint16_t cap = ntohs(tmp[0]);
+	uint16_t enabled = ntohs(tmp[1]);
+	printf(ind);
+	for (int x = 0; x < 32; x++) {
+		if (cap & 1) {
+			printf("%s[%c],", LLDP::capability_str[x<11?x:11], (enabled&1)?'x':' ');
+		}
+		cap >>= 1;
+		enabled >>= 1;
+	}
 }
 
 void LLDP::printPacket(char *data, enum TLV spec)
@@ -218,8 +223,12 @@ void LLDP::printPacket(char *data, enum TLV spec)
 					printf("%hu seconds", ntohs(*((uint16_t*)(tlv+1))));
 				}
 				break;
+			case TLV_SYSTEM_CAP:
+				print_capabilities(tlv);
+				break;
 			default:
 				print_raw((char*)(tlv+1), x.length);
+
 			}
 			printf("\n");
 		}
