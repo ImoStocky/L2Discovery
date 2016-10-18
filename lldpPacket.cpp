@@ -179,7 +179,7 @@ void LLDP::print_capabilities(struct lldp_tlv *base)
 	uint16_t cap = ntohs(tmp[0]);
 	uint16_t enabled = ntohs(tmp[1]);
 	printf(ind);
-	for (int x = 0; x < 32; x++) {
+	for (int x = 0; x < 16; x++) {
 		if (cap & 1) {
 			printf("%s[%c],", LLDP::capability_str[x<11?x:11], (enabled&1)?'x':' ');
 		}

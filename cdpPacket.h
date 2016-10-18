@@ -9,9 +9,7 @@
 #include <map>
 
 class CDP {
-	static const char* cap_enum_str[9];
-
-	enum TLV {
+public: enum TLV {
 		TLV_ALL = 0x0,
 		TLV_DEV_ID = 0x0001,
 		TLV_ADDR = 0x0002,
@@ -29,15 +27,33 @@ class CDP {
 		TLV_UNTRUSTED_PORT_COS = 0x0013,
 		TLV_MGMT_ADDR = 0x0016,
 	};
+private:
+	static const char* cap_enum_str[9];
+	static const size_t pack_maxlen = 1500;
+
 
 	static const std::map<enum TLV, const char* > tlv_name;
-	std::vector<char> data;
+
+	std::map<enum TLV, char*> tlv_map;
+	char data[pack_maxlen];
+	size_t data_len;
+	int changed = true;
+
+	static void print_capabilities(struct cdp_tlv *base);
 
 public:
-	static constexpr const char* ind =  "    ";
+	size_t setStrTLV(enum TLV type, char* str, int max);
+	size_t setAddrTLV(enum TLV type, uint32_t ipv4Addr);
+	size_t setIntTLV(enum TLV type, uint32_t num, int len);
+	void setSrcMac(char src[6]);
+	void setTTL(uint8_t seconds);
+
+	CDP();
+	static constexpr const char* ind = "    ";
 
 	static void printPacket(const char *data, enum TLV spec = TLV_ALL);
 
+	int send(pcap_t* handle);
 };
 
 
