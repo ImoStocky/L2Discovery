@@ -1,6 +1,9 @@
-//
-// Created by istoffa on 10/13/16.
-//
+/**
+ * \file lldpPacket.cpp
+ * \author Imrich Štoffa
+ * \brief implementation of lldp protocol printing
+ * \note No neighbor database, no message construction is implemented
+ */
 
 #include "lldpPacket.h"
 
@@ -8,6 +11,7 @@
 #include <netinet/in.h>
 #include <net/ethernet.h>
 
+// port subtypes names
 const char* LLDP::port_subtype_str[9]={
 	"Reserved",
 	"Interface alias",
@@ -20,6 +24,7 @@ const char* LLDP::port_subtype_str[9]={
 	"",
 };
 
+// chasis subtypes names
 const char* LLDP::chasis_subtype_str[9]={
 	"Reserved",
 	"Chasis component",
@@ -32,6 +37,7 @@ const char* LLDP::chasis_subtype_str[9]={
 	"",
 };
 
+// capabilities strings
 const char* LLDP::capability_str[12]={
 	"Other",
 	"Repeater",
@@ -47,6 +53,7 @@ const char* LLDP::capability_str[12]={
 	"Unknown",
 };
 
+// set of known lldpdu and their names
 const std::map<enum LLDP::TLV, const char* > LLDP::tlv_name = {
 {TLV_END, "End of LLDPU"},
 {TLV_CHASIS_ID, "Chasis Subtype"},
@@ -84,6 +91,7 @@ struct semantic_var {
 	uint8_t data[0];
 };
 
+// tested only on little endian version
 struct lldp_tlv {
 	union{
 	struct{
@@ -101,10 +109,12 @@ struct lldp_packet {
 
 static void print_raw(char* base, int len)
 {
-	printf("0x");
 	int x = 0;
 	while(x < len){
-		printf("%02hhx ",*(base+x++));
+		if ((x & 0x7) == 0x0 && x) {
+			printf("\n");
+		}
+		printf("%02hhx ",*(base + x++));
 	}
 }
 
@@ -121,6 +131,7 @@ void print_tlv_str(struct lldp_tlv *base)
 }
 
 void LLDP::print_mgmt_addr(struct lldp_tlv *base) {
+
 	struct lldp_tlv x;
 	x.data = ntohs(base->data);
 	struct mgmt_addr* data = (struct mgmt_addr*)(base + 1);
@@ -199,7 +210,11 @@ void LLDP::printPacket(char *data, enum TLV spec)
 	while (x.type != (uint8_t)TLV_END) {
 
 		if(spec == x.type || spec == TLV_END) {
-			printf("%s:\n", tlv_name.at((enum TLV)(x.type)));
+			try {
+			printf("%s (0x%x):\n", tlv_name.at((enum TLV)(x.type)), x.type);
+			} catch (std::out_of_range) {
+				printf("%s (0x%x):\n", "Unknown", x.type);
+			}
 
 			switch (x.type) {
 			case TLV_PORT_ID:

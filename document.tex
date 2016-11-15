@@ -1,0 +1,202 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{graphicx}
+
+\author{Imrich Štoffa}
+\title{Jednoduchý monitorovací nástroj protokolov CDP a LLDP}
+
+
+\begin{document}
+
+\begin{figure}
+	\centering
+\includegraphics[width=1\linewidth]{../../Pictures/logos/FITbarevneRGBCZ}
+\end{figure}
+\maketitle
+\pagebreak
+
+\renewcommand{\contentsname}{Obsah}
+
+\tableofcontents
+\pagebreak
+
+\section{L2 protokoly}
+
+\subsection{CDP - Cisco Discovery Protocol}
+CDP je proprietarny protokol firmy Cisco. Jedná sa o jednosmerný protokol využívajúci multicast adresu na 2. vrstve. V ethernet sieťach je to MAC multicast  adresa 01:00:0C:CC:CC:CC.  Slúži pre zisťovanie a zdieľanie informácii o zariadeniach v sieti.
+ 
+Zariadenie každých 60 sekúnd (prednastavené) vysiela CDP správy z rozhraní podporujúcich Subnetwork Access Protokol (SNAP) hlavičku. Interval je možné pozmeniť. Zariadenie ktoré počúva CDP po prijatí rámca ukladá informácie do CDP tabuľky. Dobu platnosti záznamu udáva parameter TTL, po vypršaní tohto časového kvanta sa záznam zahadzuje, avšak časovač sa obnoví vždy po prijatí rámca z daného zariadenia.
+
+Informácie obsiahnuté v CDP správe sa líšia podľa nastavenia a typu zariadenia, ale vždy obsahuje aspoň ID zariadenia, ID portu a IP adresu.
+
+V prípade, že zariadenie s CDP verzie 1 prijme správu verzie 2 zahodí nerozpoznané TLV.
+
+\subsubsection{Štruktúra správy}
+CDP správa pozostáva z hlavičky
+\begin{itemize}
+	\item Version - Verzia protokolu CDP
+	\item TTL - Čas po ktorý má príjemca uchovávať informáciu v CDP tabuľke (štandardne 3 x 60 sekúnd)
+	\item Checksum - kontrolný súčet
+	\item TLV - 1 a viac polí TLV
+\end{itemize}
+a Type Length Value (TLV) polí.
+\begin{itemize}
+	\item Typ - Určuje typ TLV 	
+	\item Length - Dĺžka dát vrátane TLV hlavičky
+	\item Value - Data
+\end{itemize}
+
+\subsubsection{Typy TLV}
+Niektoré z celej sady TLV. CDP je prívátny protokol a tak celá špecifikácia ne je prístupná.
+\begin{itemize}
+	\item Device-ID TLV (0x01) - Názov zariadenia (hostname)
+	\item Address TLV (0x02) - Obsahuje sieťovú adresu rozhrania odosielateľa 
+	\item Port-ID TLV (0x03) - Identifikátor portu
+	\item Capabilities TLV (0x04) - Príznaky typu zariadenia (eg.: smerovač, prepínač)
+	\item Version TLV (0x05) - Verzia SW zariadenia
+	\item Platform TLV (0x06) - SW platforma (eg.: unix)
+	\item IP Prefix TLV (0x07) - Zoznam IP/Prefix sieti pre zdielanie pomocou ODR 
+	\item Protocol-hello TLV (0x08) - Cluster management správa (účel nezistený) 
+	\item VTP Management Domain TLV (0x09)
+	\item Native VLAN TLV (0x0A) - Native VLAN číslo
+	\item Full or Half Duplex TLV (0x0B) - Duplex rozhrania
+	\item Location TLV (0x0C)
+\end{itemize}
+
+
+\subsubsection{ODR Smerovanie pomocou CDP}
+On-Demand Routing (ODR) je rozšírením protokolu CDP. 
+Slúži pre dynamické šírenie IP sietí pripojených k smerovaču po Linkovej vrstve OSI modelu. Do CDP bol pridaný od IOS verzie 12.0. Táto varianta minimálne zaťažuje CPU a šetrí prenosové pásmo.
+
+ODR je ideálne riešenie pre hviezdicové topológie. ODR sa spúšťa na centrálnom smerovači, ktorý ma ako jediný takto zistené siete šíriť ďalej pomocou dynamických smerovacích protokolov eg.: EIGRP, OSPF.  
+
+
+\subsection{LLDP - Link Layer Discovery Protocol}
+Podobne ako CDP slúži na zdieľanie informácii od identite zariadenia so susedmi na lokálnej sieti. Jedná sa o otvorený štandard vytvorený s cieľom vylepšiť a nahradiť doterajšie riešenia.
+Pracuje na hornej vrstve LLC, takže môže fungovať aj medzi zariadeniami s inými sieťovými protokolmi. LLC podvrstva identifikuje LLDP ako hodnotu 0x88cc ethertype. 
+
+V zariadení môže bežať viac LLDP agentov, každý naviazaný na vlastný port. Agenti odosielajú informácie o aktuálnom stave zariadenia a spracovávajú správy od susedov.
+
+Jedná sa o jednosmerný protokol, takže informácie od susedov nie su na vyžiadanie, prichádzajú periodicky, podľa nastaveného intervalu. 
+Pre odoslanie rámca sa využíva jedna z 3 MAC multicast adries, okrem toho je možné využiť ľubovoľnú skupinovú alebo individuálnu MAC adresu.
+
+Pre moje účely by stačila MAC adresa 01:08:C2:00:00:1E ktorá šíri informáciu po jedinej fyzickej linke. 
+
+Avšak LLDP nie je viazané len na ethernet. LLDP rámce si zariadenia môžu vymieňať aj pomocou Frame relay siete kde informácie zapuzdruje SNAP hlavička.
+
+LLDP môže pracovať v 3 režimoch. Iba príjem (dáta ukladá do databázy so vzdialenými zariadeniami), iba odosielanie a príjem aj odosielanie.
+
+\subsubsection{Štruktúra správy}
+Každý LLDP rámec obsahuje informácie v Link Layer Discovery Protocol Data Unit (LLDPDU) poliach, kde tieto rôzne dlhé polia nasledujú za sebou. Každý rámec má minimálne 3 povinne LLDPU. LLDPU štruktúra je takmer rovnaká ako u TLV polí protokolu CDP. V LLDP záleží na poradí LLDPDU. 
+
+\subsubsection*{LLDPDU štruktúra:}
+\begin{itemize}
+	\item[7b] - Typ LLDPDU.
+	\item[9b] - Dĺžka dát, na rozdiel od CDP sa sem nerátajú dáta hlavičky.
+	\item[1-512B] - Dáta špecifické podla TLV. 
+\end{itemize}
+
+\subsubsection{Povinne LLDPU}
+Žiadna z následujúcich sa nesmie opakovať.
+\begin{itemize}
+	\item Chasis ID - Jednoznačná identifikácia zariadenia obsahujúca IEEE 802 LAN stanicu, na kt. je viazaný vysielací LLDP agent. 
+	\item Port ID - Jednoznačná identifikácia portu, napr. MAC adresa.
+	\item Time To Live - Počet sekúnd po kt. je prijímajúci agent povinný považovať informáciu za validnu.
+\end{itemize}
+
+Podrobnejšie informácie nájdete v BP\cite{vutpaper} sekcii 3.3 Formát TLV.
+
+ 
+\section{Poznámky k implementácii}
+Informácie o činnosti vyššie zmienených protokolov som čerpal z bakalárskej práce\cite{vutpaper} sekcie o CDP a LLDP.
+Program pre zachytávanie L2 protokolov je napísaný v jazyku c++. Využíva knižnicu libPcap pre zachytávanie a injektovanie L2 paketov.
+Pre analýzu obsahu a významu CDP TLV polí som použil wireshark, ktorého výstup som používal ako referenčný. 
+Pre jednoduchšie testovanie som do programu zakomponoval prepínač -f pre načítanie paketov z .pcapng súboru, kvôli jednoduchšiemu testovaniu.
+Program implementuje príjem CDP a LLDP správ a odosielanie CDP správ. Nedochádza však k vytváraniu databázy susedov.
+
+\subsection{Použitie programu}
+\begin{verbatim}
+./myL2monitor 
+	[-i <rozhranie> | -f <súbor.pcapng>]
+	{--send-hello 
+	{--ttl <sekundy>} 
+	{--duplex [full|half]}
+		{--software-version <verzia>}
+		{--device-id <identifikátor>}
+		{--platform <platforma>}
+		{--port-id <rozhranie>}
+		{--capabilities <integer>}
+		{--address <IPv4>}
+	}
+\end{verbatim}
+
+Program vyžaduje aspoň prepínač -i alebo -f s povinným parametrom. V prípade, že je zadaný -f nedôjde k odosielaniu oznámení.
+
+Na rozhraní zadanom pomocou -i sa predpokladá nastavená IPv4 adresa.
+ 
+Pokiaľ nie su zadané parametre pre konfigurovanie správ, program dosadí prednastavené hodnoty. 
+
+Program nevie zistiť duplex rozhrania, preto, pokiaľ nie je položka duplex prítomná v parametroch, nebude ju odosielať. 
+
+\subsection{libPcap}
+Základnú kostru pre prácu s libPcap som vyčítal z manuálovej stránky\cite{libpcapmn}. Pomocou funkcie pcap\_setfilter() som z prichádzajúcich rámcov vybral len CDP a LLDP pakety. Následne v slučke pre obsluhu som medzi nimi rozlišoval pomocou položky ethertype.
+
+\subsection{Dekódery správ}
+Pomocou wiresharku a wiky stránky\cite{wireshcdp} som vytvoril štruktúry pre dekódovanie CDP a LLDP paketov. Pri práci s rámcami  som rozlišoval časti TLV/LLDPU (ďalej len TLV) na základe typu dát, ktoré nesú. Väčšina TLV s ktorými som pracoval obsahuje pole znakov alebo rôzne veľkú celočíselnú hodnotu. Výpis týchto hodnôt je priamočiara záležitosť, komplikácia nastáva pokiaľ je TLV zloženého typu s viacerými dynamickými položkami, kedy je treba prepočítavať polohy položiek nasledujúce za dynamickými. Takými su napríklad CDP Address/Management TLV. 
+
+Pokiaľ TLV rámca nie je známe, dôjde k výpisu číselného typu daného TLV a vypíše sa pamäť po bajtoch hexadecimálne. 
+
+Jednotlivé procedúry som zapuzdril do tried podla typu protokolu.
+Metódy pre dekódovanie paketu sú implementované ako statické členy triedy a preto nie je nutné vytvárať inštanciu danej triedy pre výpis rámca. 
+
+Zlepšením návrhu by mohlo byť vytvorenie bázovej triedy ktorá by implementovala základnú prácu s paketmi a podtriedy by rozšírili funkcionalitu o špecifiká jednotlivých protokolov. Takto by sa obmedzila duplikácia kódu, ku ktorej došlo v záujme zachovania jednoduchosti.
+ 
+
+\subsection{Periodické odosielanie}
+Periodické odosielanie rámcov je riešené pomocou metódy send() triedy CDP (pre CDP protokol) s obsahom nastaveným na základe zadanej konfigurácie alebo predvolených hodnôt. K odosielaniu rámcov dochádza len pri použití prepínača --send-hello.
+TLV device capability v LLDP supersetuje CDP, obsahuje o jeden platný bit informácie naviac, ktorý je pre korektnosť nutné v CDP správach maskovať (nastaviť do 0).
+
+\begin{figure}
+	
+\subsection{Rekonštruovaná topológia testovacej siete}
+Za použitia môjho programu som rekonštruoval sieť z .pcapng súborov dostupných z: \url{http://nes.fit.vutbr.cz/ivesely/CDPLLDP-PCAPy.zip}
+
+Pre zisťovanie ip adries rozhraní som sledoval CDP Address TLV položky, na základe príslušnosti do rovnakej podsiete som určoval 2. prepojené rozhrania.
+
+V obláčikoch sa nachádzajú ODR siete ku ktorým neexistovali informácie o rozhraniach, a sú uvedené pre kompletnosť. Vo výpisoch siete nasleduje za "mgmt" položka Management TLV z CDP a host portion časť adresy. Šípky medzi jednotlivými popismi rozhraní znázorňujú linky.
+
+\centering
+\includegraphics[width=1.0\linewidth]{Topology}
+\caption{Rekonštruovaná topológia testovacej siete}
+\label{fig:l2dptopoplogy}
+\end{figure}
+
+\begin{thebibliography}{9}
+	
+	\bibitem{vutpaper}
+	RAJCA, Tomáš. 
+	\emph{Modelling of L2 Management Protocols. Brno, 2016}.
+	Available from: \url{http://www.fit.vutbr.cz/study/DP/DP.php?id=18685} 
+	Master's Thesis. Brno University of Technology, Faculty of Information Technology. 2016-06-21. Supervisor Veselý Vladimír.
+	
+	\bibitem{libpcapmn}
+	Tim Carstens, G. Harris,
+	\emph{Programming with pcap}.
+	Dostupné z:
+	\url{http://www.tcpdump.org/pcap.html},
+	2016-11-12.
+	
+	\bibitem{wireshcdp}
+	CDP - The Wireshark Wiki,
+	\emph{Cisco Discovery Protocol/Example traffic}. 
+	Dostupné z:
+	\url{https://wiki.wireshark.org/CDP},
+	2016-11-12.
+	
+\end{thebibliography}
+
+\end{document}

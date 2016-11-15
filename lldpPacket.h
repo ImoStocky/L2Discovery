@@ -1,6 +1,9 @@
-//
-// Created by istoffa on 10/13/16.
-//
+/**
+ * \file lldpPacket.h
+ * \author Imrich Štoffa
+ * \brief implementation of lldp protocol
+ * \note No neighbor database, no message construction is implemented
+ */
 
 #ifndef MYL2MONITOR_LLDPPACKET_H
 #define MYL2MONITOR_LLDPPACKET_H
@@ -8,6 +11,7 @@
 #include <map>
 
 class LLDP {
+	// lldpdu numbers
 	enum TLV {
 		TLV_END = 0,
 		TLV_CHASIS_ID,
@@ -20,7 +24,7 @@ class LLDP {
 		TLV_MGMT_ADDR = 8,
 		TLV_ENTERPRISE_DEF = 127,
 	};
-
+	// lldp capabilities enum - serves to associate names
 	enum Cap {
 		Other = 0,
 		Repeater = 1,
@@ -52,6 +56,5 @@ public:
 	static void printPacket(char* data, enum LLDP::TLV spec = TLV_END);
 
 };
-
 
 #endif //MYL2MONITOR_LLDPPACKET_H

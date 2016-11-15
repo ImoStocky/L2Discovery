@@ -1,8 +1,9 @@
 /**
  * \file main.cpp
  * \author Imrich Štoffa
- * \brief L2 cdp and lldp packet monitorig program with basis support
+ * \brief L2 cdp and lldp packet monitorig program with basic support
  * for these protocols
+ *
  * \note Based on sniff.c example form Petr Matousek
  */
 #include <stdio.h>
@@ -12,15 +13,10 @@
 #include <errno.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#include <netinet/ip.h>
-#include <netinet/tcp.h>
-#include <netinet/udp.h>
 #include <netinet/ether.h>
 #include <arpa/inet.h>
 #include <netinet/if_ether.h> 
 #include <err.h>
-#include <time.h>
-#include <signal.h>
 #include <unistd.h>
 
 #include <getopt.h>
@@ -28,11 +24,12 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
-#include <string>
 #include <ifaddrs.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <net/if.h>     //ifreq
+
+#include <thread>
 
 #include "cdpPacket.h"
 #include "lldpPacket.h"
@@ -46,9 +43,6 @@
 
 #define ETHERTYPE_LLDP 0x88cc
 
-#define CLOCKID CLOCK_REALTIME
-#define SIG SIGRTMIN
-
 //Text colours
 #define KNRM  "\x1B[0m"
 #define KRED  "\x1B[1;31m"
@@ -59,141 +53,103 @@
 #define KCYN  "\x1B[1;36m"
 #define KWHT  "\x1B[1;37m"
 
-int interrupt = 0;
-pcap_t *handle;
-class CDP cdpPacket;
 
-void cdp_send_handler(int sig, siginfo_t *si, void* uc)
+//Procedure, to periodically send CDP message
+void cdp_send_handler(class CDP *packet, pcap_t *handle, int start_interval, int interval)
 {
-	if (sig == SIG) {
-		cdpPacket.send(handle);
+	packet->send(handle);
+	sleep(start_interval);
+	packet->send(handle);
+	sleep(start_interval);
+	packet->send(handle);
+	sleep(start_interval);
+
+	while(1) {
+		packet->send(handle);
+		sleep(interval);
 	}
-	return;
 }
 
-
-void term_signal_handler(int sig)
-{
-	if (sig == SIGINT){
-		fprintf(stderr, "Received interupt signal aborting capture\n");
-		interrupt = 1;
-	}
-	return;
-}
-
+//Structure that holds configuration for L2 protocols
 struct l2dp_config {
 	char* platform;
-	char* sw_version;
+	char* sw_version;         // like uname -a
 	int ttl;
-	int duplex;
+	int duplex;               // program does not determine automatically
 	char* dev_id;
 	char* port_id;
 	uint32_t capabilities;
 	uint32_t address;
-	int transmit;
+	int transmit;             // nonzero on send-hello
 };
 
-
+//Dump data in hexadecimal
 void print_raw(char* base, int len)
 {
-	printf("0x");
-	while(len--){
-		printf("%02hhx ",*(base+len));
+	int x = 0;
+	while(x < len){
+		//Newline every 8th byte
+		if ((x & 0x7) == 0x0 && x) {
+			printf("\n");
+		}
+		printf("%02hhx ",*(base + x++));
 	}
 }
 
+//Packet processing procedure
 void proc_packets(u_char *args, const struct pcap_pkthdr *header, const u_char *packet)
 {
 	static int n = 0;
-	struct ip *my_ip;
-	u_int size_ip;
 	struct ether_header *eptr;
 
 	n++;
 	// print the packet header data
+	// Use colour to separeate packets
 	printf(KCYN "Packet no. %d:\n" KNRM, n);
-	printf("\tLength %d, received at %s", header->len, ctime((const time_t *) &header->ts.tv_sec));
-	//    printf("Ethernet address length is %d\n",ETHER_HDR_LEN);
+	printf("Length %d, received at %s", header->len, ctime((const time_t *) &header->ts.tv_sec));
 
 	eptr = (struct ether_header *) packet;
-	printf("\tSource MAC: %s\n", ether_ntoa((const struct ether_addr *) &eptr->ether_shost));
-	printf("\tDestination MAC: %s\n", ether_ntoa((const struct ether_addr *) &eptr->ether_dhost));
-
-	if (ntohs(eptr->ether_type) == ETHERTYPE_IP) {        // IP packet
-		printf("\tEthernet type is  0x%x, i.e. IP packet \n", ntohs(eptr->ether_type));
-		// skip Ethernet header
-		my_ip = (struct ip *) (packet + SIZE_ETHERNET);
-		printf("\tIP: id 0x%x, hlen %d bytes, version %d, total length %d bytes, TTL %d\n", ntohs(my_ip->ip_id),
-			   my_ip->ip_hl * 4, my_ip->ip_v, ntohs(my_ip->ip_len), my_ip->ip_ttl);
-		printf("\tIP src = %s, ", inet_ntoa(my_ip->ip_src));
-		printf("IP dst = %s", inet_ntoa(my_ip->ip_dst));
-
-		char* buf[16];
-
-		switch (my_ip->ip_p) {
-		case 2: // IGMP protocol
-			printf(", protocol IGMP (%d)\n", my_ip->ip_p);
-			break;
-		case 6: // TCP protocol
-			printf(", protocol TCP (%d)\n", my_ip->ip_p);
-			break;
-		case 17: // UDP protocol
-			printf(", protocol UDP (%d)\n", my_ip->ip_p);
-			break;
-		default: printf(", protocol %d\n", my_ip->ip_p);
-		}
-	} else if (ntohs(eptr->ether_type) == ETHERTYPE_ARP) // ARP packet
-		printf("\tEthernet type is 0x%x, i.e., ARP packet\n", ntohs(eptr->ether_type));
-	 else if (ntohs(eptr->ether_type) == ETHERTYPE_LLDP) { // ARP packet
-		printf("\tEthernet type is 0x%x, i.e., LLDP packet\n", ntohs(eptr->ether_type));
+	printf("Source MAC: %s\n", ether_ntoa((const struct ether_addr *) &eptr->ether_shost));
+	printf("Destination MAC: %s\n", ether_ntoa((const struct ether_addr *) &eptr->ether_dhost));
+	// assume only cdp and lldp packet are present
+	if (ntohs(eptr->ether_type) == ETHERTYPE_LLDP) { // ARP packet
+		printf("Ethernet type is 0x%x, i.e., LLDP packet\n", ntohs(eptr->ether_type));
+		// use lldp printer
 		LLDP::printPacket((char*)(packet));
 	} else {
-		printf("\tLogical-link control data: ");
+		printf("Logical-link control data:\n");
 		print_raw(((char*)packet) + SIZE_LLC, SIZE_LLC);
 		printf("\n");
+		// use cdp printer
 		CDP::printPacket((char*)(packet));
 	}
-
 }
 
 int main(int argc, char *argv[])
 {
 	char errbuf[PCAP_ERRBUF_SIZE];  // constant defined in pcap.h
 
-	struct pcap_pkthdr header;
-	const u_char *packet;
 	struct utsname machine_uname;
 
-	char *dev = NULL;                      // input device
+	char *dev = NULL;               // input device
 	struct in_addr a, b;
 	bpf_u_int32 netaddr;            // network address configured at the input device
 	bpf_u_int32 mask;               // network mask of the input device
 	char srcmac[6];
 	char* pcap_file = NULL;
-	//struct sigaction action;
 
-	//sigemptyset(&action.sa_mask);
-	//action.sa_flags = 0;
-	//action.sa_handler = term_signal_handler;
-	//sigaction(SIGINT, &action, NULL);l
-
-	//Declarations for timer
-	timer_t timerid;
-	struct sigevent sev;
-	struct itimerspec its;
-	long long freq_secs;
-	sigset_t sig_mask;
-	struct sigaction sa;
+	pcap_t *handle;
+	class CDP cdpPacket;
 
 	uname(&machine_uname);
 	char unamea[sizeof(struct utsname)] = {0};
-	snprintf(unamea, sizeof(struct utsname), "%s %s %s %s %s",
-		machine_uname.sysname, machine_uname.nodename, machine_uname.release, machine_uname.version, machine_uname.machine);
+	snprintf(unamea, sizeof(struct utsname), "%s %s %s %s %s", machine_uname.sysname,
+			 machine_uname.nodename, machine_uname.release, machine_uname.version, machine_uname.machine);
 
 
 	struct l2dp_config conf = {
 		/*.platform =*/ (char *) &machine_uname.sysname,
-		/*.sw_version =*/ (char *) &unamea[0],
+		/*.sw_version =*/ (&unamea[0]),
 		/*.ttl =*/ 180,
 		/*.duplex =*/ -2,
 		/*.dev_id =*/ (char *) &machine_uname.nodename,
@@ -204,7 +160,8 @@ int main(int argc, char *argv[])
 	};
 
 	int c;
-	int digit_optind = 0;
+	//int digit_optind = 0;
+	int arg_ok = 0;
 
 	static struct option long_options[] = {
 		{"help", no_argument, 0, 'h'},
@@ -223,7 +180,7 @@ int main(int argc, char *argv[])
 	};
 
 	while(1) {
-		int this_option_optind = optind ? optind : 1;
+		//int this_option_optind = optind ? optind : 1;
 		int option_index = 0;
 
 		c = getopt_long(argc, argv, "hi:f:", long_options, &option_index);
@@ -237,7 +194,12 @@ int main(int argc, char *argv[])
 			printf("\n");
 			switch (option_index) {
 			case 3:
-				conf.duplex = strcmp("full", optarg) ? 1 : (strcmp("half", optarg) ? 0 : -1); break;
+				conf.duplex = strcmp("full", optarg) ? 1 : (strcmp("half", optarg) ? 0 : -1);
+				if (conf.duplex == -1) {
+					fprintf(stderr, "invalid value for duplex parameter use [half|full]\n");
+					exit(1);
+				}
+				break;
 			case 4:
 				conf.platform = optarg; break;
 			case 5:
@@ -251,8 +213,12 @@ int main(int argc, char *argv[])
 			case 9: conf.sw_version = optarg; break;
 
 			//case 9: conf = optarg; break;
-			case 11: //TODO:check
-				inet_pton(AF_INET, optarg, &conf.address); break;
+			case 11:
+				if (inet_pton(AF_INET, optarg, &conf.address) != 1) {
+					fprintf(stderr, "invalid value for address parameter\n");
+					exit(1);
+				};
+				break;
 			}
 			break;
 
@@ -267,10 +233,12 @@ int main(int argc, char *argv[])
 		case 'i':
 			printf("Interface required: %s\n", optarg);
 			dev = optarg;
+			arg_ok = 'i';
 			break;
 		case 'f':
 			printf("Reading file: %s\n", optarg);
 			pcap_file = optarg;
+			arg_ok = 'f';
 		case '?':
 			break;
 
@@ -286,6 +254,16 @@ int main(int argc, char *argv[])
 		printf("\n");
 	}
 
+	if (arg_ok == 0) {
+		printf("Missing parameter! -i\n");
+		printf("%s usage:\n-i <rozhraní>\n"
+				   "-f|--file <pcap-soubor>\n"
+				   "{--send-hello\n"
+				   "\t{--ttl <sekundy>}\n\t{--duplex [full|half]}\n\t{--software-version <verze>}\n"
+				   "\t{--device-id <identifikátor>}\n\t{--platform <platforma>}\n\t{--port-id <rozhraní>}\n"
+				   "\t{--capabilities <integer>}\n\t{--address <IPv4>}\n}",argv[0]);
+		return 1;
+	}
 	// open the interface for live sniffing
 	if (!pcap_file) {
 		if (!dev) {
@@ -297,11 +275,6 @@ int main(int argc, char *argv[])
 		// get IP address and mask of the sniffing interface
 		if (pcap_lookupnet(dev, &netaddr, &mask, errbuf) == -1)
 			err(1, "pcap_lookupnet() failed");
-
-		if (conf.duplex == -2) {
-			//Get interface duplex;
-			conf.duplex = 0;
-		}
 
 		if (!conf.port_id) {
 			conf.port_id = dev;
@@ -315,89 +288,51 @@ int main(int argc, char *argv[])
 			err(1, "pcap_open_live() failed\n");
 
 	} else {
+		conf.transmit = 0;
 		if ((handle = pcap_open_offline(pcap_file, errbuf)) == NULL)
 			err(1,"Can't open file %s for reading",pcap_file);
 	}
 
-	struct ifreq s;
-	int fd = socket(PF_INET, SOCK_DGRAM, IPPROTO_IP);
-	strcpy(s.ifr_name, dev);
-	if (0 == ioctl(fd, SIOCGIFHWADDR, &s)) {
-		memcpy(&srcmac[0], s.ifr_addr.sa_data, 6);
-	} else {
-		perror("Can't get local mac address");
-	}
-	if (ioctl(fd, SIOCGIFADDR, &s) >= 0) {
-		a.s_addr = ((struct sockaddr_in *)&(s.ifr_addr))->sin_addr.s_addr;
-	} else {
-		perror("Can't get local ip address");
-	}
-
-	if (!conf.address) {
-		conf.address = a.s_addr;
-	}
-
 	if (conf.transmit) {
+
+		struct ifreq s;
+
+		int fd = socket(PF_INET, SOCK_DGRAM, IPPROTO_IP);
+		strcpy(s.ifr_name, dev);
+		if (0 == ioctl(fd, SIOCGIFHWADDR, &s)) {
+			memcpy(&srcmac[0], s.ifr_addr.sa_data, 6);
+		} else {
+			perror("Can't get local mac address");
+		}
+		if (ioctl(fd, SIOCGIFADDR, &s) >= 0) {
+			a.s_addr = ((struct sockaddr_in *)&(s.ifr_addr))->sin_addr.s_addr;
+		} else {
+			perror("Can't get local ip address");
+		}
+
+		if (!conf.address) {
+			conf.address = a.s_addr;
+		}
+
 		cdpPacket.setTTL(conf.ttl);
-		cdpPacket.setStrTLV(CDP::TLV_PLATFORM, conf.platform, strlen(conf.platform));
-		cdpPacket.setStrTLV(CDP::TLV_SOFT_VER, conf.sw_version, strlen(conf.sw_version));
-		cdpPacket.setStrTLV(CDP::TLV_DEV_ID, conf.dev_id, strlen(conf.dev_id));
-		cdpPacket.setStrTLV(CDP::TLV_PORT_ID, conf.port_id, strlen(conf.port_id));
-		cdpPacket.setIntTLV(CDP::TLV_CAP, conf.capabilities, 4);
-		cdpPacket.setIntTLV(CDP::TLV_DUPLEX, conf.duplex, 1);
+		cdpPacket.setStrTLV(CDP::TLV_PLATFORM, conf.platform);
+		cdpPacket.setStrTLV(CDP::TLV_SOFT_VER, conf.sw_version);
+		cdpPacket.setStrTLV(CDP::TLV_DEV_ID, conf.dev_id);
+		cdpPacket.setStrTLV(CDP::TLV_PORT_ID, conf.port_id);
+		// mask conf.capabilities for CDP range
+		cdpPacket.setIntTLV(CDP::TLV_CAP, conf.capabilities & 0x0000007f, 4);
+
+		if (conf.duplex != -2) {
+			cdpPacket.setIntTLV(CDP::TLV_DUPLEX, conf.duplex, 1);
+		}
 		cdpPacket.setAddrTLV(CDP::TLV_ADDR, conf.address);
 		cdpPacket.setSrcMac(srcmac/*"\x00\x00\x00\x01\x02\x03"*/);
 
-
-		/* Establish handler for timer signal */
-
-		printf("Establishing handler for signal %d\n", SIG);
-		sa.sa_flags = SA_SIGINFO;
-		sa.sa_sigaction = cdp_send_handler;
-		sigemptyset(&sa.sa_mask);
-		if (sigaction(SIG, &sa, NULL) == -1) {
-			perror("While setting timer for cdp");
-			exit(EXIT_FAILURE);
-		}
-
-		/* Block timer signal temporarily */
-		/*printf("Blocking signal %d\n", SIG);
-		sigemptyset(&sig_mask);
-		sigaddset(&sig_mask, SIG);
-		if (sigprocmask(SIG_SETMASK, &mask, NULL) == -1)
-			errExit("sigprocmask");
-		/* Unlock the timer signal, so that timer notification
-		   can be delivered */
-		/*printf("Unblocking signal %d\n", SIG);
-		if (sigprocmask(SIG_UNBLOCK, &sig_mask, NULL) == -1)
-			errExit("sigprocmask");*/
-
-		/* Create the timer */
-
-		sev.sigev_notify = SIGEV_SIGNAL;
-		sev.sigev_signo = SIG;
-		sev.sigev_value.sival_ptr = &timerid;
-		if (timer_create(CLOCKID, &sev, &timerid) == -1) {
-			perror("While setting timer for cdp");
-			exit(EXIT_FAILURE);
-		}
-
-		/* Start the timer */
-
-		freq_secs = 60;
-		its.it_value.tv_sec = freq_secs;
-		its.it_value.tv_nsec = 0;
-		its.it_interval.tv_sec = its.it_value.tv_sec;
-		its.it_interval.tv_nsec = its.it_value.tv_nsec;
-
-		if (timer_settime(timerid, 0, &its, NULL) == -1) {
-			perror("While setting timer for cdp");
-			exit(EXIT_FAILURE);
-		}
+		std::thread(cdp_send_handler, &cdpPacket, handle, 1, 60).detach();
 	}
 
 	struct bpf_program fp;          // the compiled filter
-	// compile the filter // remove arp after cdp implementation
+	// compile the filter, allow only cdp or lldp
 	if (pcap_compile(handle,&fp,"( ether[12:2] <= 1500 && ether[14:2] == 0xAAAA && ether[16:1] == 0x03 &&"
 		"ether[17:2] == 0x0000 && ether[19:1] == 0x0C && ether[20:2] == 0x2000 ) or ether proto 0x88cc",0 ,netaddr) == -1)
 		err(1,"pcap_compile() failed");
@@ -405,10 +340,6 @@ int main(int argc, char *argv[])
 	// set the filter to the packet capture handle
 	if (pcap_setfilter(handle,&fp) == -1)
 		err(1,"pcap_setfilter() failed");
-
-
-
-
 
 	// read packets from the file/interface
 	if (pcap_loop(handle,-1, proc_packets,NULL) == -1)

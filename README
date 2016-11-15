@@ -1,0 +1,17 @@
+Program vyžaduje knižnice pcap a pthread (-lpthread -lpcap) preklad realizujte pomocou príkazu:
+
+$ make 
+
+Program program slúži na vypisovanie CDP, LLDP paketov a umožnuje odosielať konfigurovateľné správy pre CDP. K žiadnej validácii paketov nedochádza! V zmysle best effort su neznáme tlv vypisované hexadecimálne po bajtoch.
+
+Pokiaľ bol použitý prepínač --send-hello, program vytvorí vlákno v ktorom bude odosielat CDP správu naplnenú bud zadanými alebo prednastavenými hodnotami. Výnimku tvorí jedine --duplex kt. nemá prednastavenú hodnotu, a teda bez explicitnej hodnoty sa nebude odosielat.
+
+Prepínač -i je povinný a vyžduje ako parameter rozhranie, vžaduje sa, aby malo  MAC a IPV4 adresu,po spustení dojde k prepnutiu rozhrania do promiskuidného módu, takže je potrebné spúštať ho so zvýšenými právami.
+
+V projekt riešil body 1-3 zadania:
+
+1) za 5 bodů: Nastudovat si protokoly Cisco Discovery Protocol a Link-Layer Discovery Protocol pro management sítě na druhé vrstvě.
+2) za 6 bodů: Naprogramovat aplikaci, která je schopná na zadaném rozhraní monitorovat zprávy výše uvedených protokolů, a navíc odesílat pravidelně konfigurovatelné CDP oznámení.
+3) za 2 body: Za použití Vaší aplikace zakreslit topologii sítě z testovacích souborů.
+4) za 2 body: Doprogramovat odesílač LLDP oznámení.
+5) za bonus až +3 body: Implementovat ODR do odesílaných CDP oznámení a demonstrovat jeho úspěšnou činnost v laboratoři.

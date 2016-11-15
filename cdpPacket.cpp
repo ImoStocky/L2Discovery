@@ -1,6 +1,11 @@
-//
-// Created by istoffa on 10/13/16.
-//
+/**
+ * \file cdpPacket.cpp
+ * \author Imrich Štoffa
+ * \brief implementation of cdp protocol
+ * Supports formatting of string, number, capabilities, ipv4 address, and prefix tlvs
+ * messages can be constructed from string, number, capabilities, ipv4 address tlvs
+ * \note No neighbor database is implemented
+ */
 
 #include <pcap.h>
 #include <cstdint>
@@ -15,6 +20,7 @@
 
 #include "cdpPacket.h"
 
+// string names for cdp capabilities
 const char* CDP::cap_enum_str[9]={
 	"Router",
 	"Transparent Bridge",
@@ -27,6 +33,7 @@ const char* CDP::cap_enum_str[9]={
 	""
 };
 
+// names for tlv ids
 const std::map<enum CDP::TLV, const char* > CDP::tlv_name = {
 	{TLV_ALL, ""},
 	{TLV_DEV_ID, "Device-id"},
@@ -54,11 +61,13 @@ struct llc_header {
 	uint16_t pid;
 }__attribute__((__packed__));
 
+// llc protocol encapsulation
 static const struct llc_header llc_cdp = {
 	0xaa, 0xaa, 0x03, 0x00,
 	0x00, 0x0c, 0x0020
 };
 
+// message structures, network-host conversions are necassary
 struct cdp_tlv;
 
 struct cdp_header {
@@ -75,9 +84,9 @@ struct cdp_tlv {
 struct addr_info {
 	uint8_t proto_type;
 	uint8_t proto_len;
-	uint8_t proto;
-	uint16_t addr_len;
-	u_char addr_data[1];
+	uint8_t proto;             // Dynamic element, length depends on proto_len value
+	uint16_t addr_len;         // Position recalculation is necessary (normal offset in structure + proto_len - 1)
+	u_char addr_data[1];       // Dynamic, pos recalculation is necessary
 }__attribute__ ((__packed__));
 
 struct cdp_address_tlv {
@@ -106,6 +115,7 @@ struct cdp_packet {
 	struct cdp_tlv tlv;
 }__attribute__ ((__packed__));
 
+// crc function retrieved from rfc
 uint16_t rfc_crc16(const char* addr, unsigned count)
 {
 	/* Compute Internet Checksum for "count" bytes
@@ -115,7 +125,8 @@ uint16_t rfc_crc16(const char* addr, unsigned count)
 
 	while( count > 1 )  {
 		/*  This is the inner loop */
-		sum += * (unsigned short *) addr++;
+		sum += ntohs(*(unsigned short *)addr);
+		addr += 2;
 		count -= 2;
 	}
 
@@ -127,15 +138,17 @@ uint16_t rfc_crc16(const char* addr, unsigned count)
 	while (sum>>16)
 		sum = (sum & 0xffff) + (sum >> 16);
 
-	return ~sum;
+	return sum;
 }
 
 static void print_raw(char* base, int len)
 {
-	printf("0x");
-	int x;
+	int x = 0;
 	while(x < len){
-		printf("%02hhx ",*(base+x++));
+		if ((x & 0x7) == 0x0 && x) {
+			printf("\n");
+		}
+		printf("%02hhx ",*(base + x++));
 	}
 }
 
@@ -170,8 +183,9 @@ void print_prefixes_tlv(struct cdp_tlv *base)
 void CDP::print_capabilities(struct cdp_tlv *base)
 {
 	uint32_t* tmp = (uint32_t *)(base+1);
+
 	if (ntohs(base->length) == 8) {
-	uint32_t data = ntohl(tmp[0]);
+		uint32_t data = ntohl(tmp[0]);
 
 		for (int x = 0; x < 32 && data; x++) {
 			if (data&1) {
@@ -237,16 +251,16 @@ void print_address_tlv(struct cdp_tlv *base)
 	for (unsigned x = 0UL; x < records; x++) {
 		proto_type = rec->proto_type;
 		if (x) { printf ("\n"); }
-		printf("Protocol type: %s, ", proto_type == 0x01 ? "NLPID" : "Unknown");
+		printf("Protocol type (0x%x): %s, ", proto_type, proto_type == 0x01 ? "NLPID" : "Unknown");
 		offset += address_tlv_decode(rec, &proto_type, &proto, &addr, &addr_len);
 		if (proto_type == 0x01) {
-			printf("Protocol: %s, Address: ", proto == 0xcc ? "IP" : "Unknown");
+			printf("Protocol (0x%x): %s, Address: ", proto, proto == 0xcc ? "IP" : "Unknown");
 			if (proto == 0xcc) {
 				inet_ntop(AF_INET, addr, &ip_str[0], INET_ADDRSTRLEN);
 				printf("%s", ip_str);
 			} else { print_raw(addr, addr_len); }
 		} else {
-			printf("Data dump: ");
+			printf("Data dump:\n");
 			print_raw((char*)rec, offset);
 		}
 
@@ -301,7 +315,13 @@ void CDP::printPacket(const char *data, enum TLV spec)
 	while((char*)tlv < ((char*)&packet->tlv)+len) {
 
 		if(spec == ntohs(tlv->type) || spec == TLV_ALL) {
-			printf("%s (0x%hx):\n", tlv_name.at((enum CDP::TLV)ntohs(tlv->type)), ntohs(tlv->type));
+
+			try {
+				auto x = tlv_name.at((enum CDP::TLV)ntohs(tlv->type));
+				printf("%s (0x%hx):\n", x, ntohs(tlv->type));
+			} catch (std::out_of_range) {
+				printf("%s (0x%hx):\n", "Unknown", ntohs(tlv->type));
+			}
 			printf(ind);
 			switch (ntohs(tlv->type)){
 			case TLV_ADDR:
@@ -319,11 +339,11 @@ void CDP::printPacket(const char *data, enum TLV spec)
 				print_prefixes_tlv(tlv);
 				break;
 			case TLV_LOCATION:
-				printf("Data dump: ");
+				printf("Data dump:\n");
 				print_raw((char*)(tlv+1), ntohs(tlv->length));
 				break;
 			case TLV_NATIVE_VLAN:
-				printf("Data dump: ");
+				printf("Data dump:\n");
 				print_raw((char*)(tlv+1), ntohs(tlv->length));
 				break;
 			case TLV_DEV_ID:
@@ -334,7 +354,7 @@ void CDP::printPacket(const char *data, enum TLV spec)
 				print_tlv_str(tlv);
 				break;
 			default:
-				printf("Data dump: ");
+				printf("Data dump:\n");
 				print_raw((char*)(tlv+1), ntohs(tlv->length));
 			}
 			printf("\n");
@@ -344,41 +364,54 @@ void CDP::printPacket(const char *data, enum TLV spec)
 	printf("\n");
 }
 
-size_t CDP::setStrTLV(enum TLV type, char* str, int max)
+// set string type tlv, the tlv number used as parameter MUST be one of those that hold stirng data
+size_t CDP::setStrTLV(enum TLV type, char* str)
 {
 	struct cdp_tlv* tlv = (struct cdp_tlv*)(data+data_len);
 
+	int max = 255 - sizeof(cdp_tlv);
+
 	if (tlv_map.find((enum CDP::TLV)type) == tlv_map.end()) {
-		tlv_map[(enum CDP::TLV)type] = (char*) tlv;
 
 		max = strlen(str) > max ? max : strlen(str);
-		tlv->length = htons(max + sizeof(struct cdp_tlv));
-		tlv->type = htons((int)type);
-		memcpy(tlv+1, str, max);
-		changed = 1;
-		return data_len += max + sizeof(struct cdp_tlv);
-	} else return 0;
+
+		if (data_len + max + 4 < CDP::pack_maxlen) {
+			tlv_map[(enum CDP::TLV)type] = (char*) tlv;
+
+			tlv->length = htons(max + sizeof(struct cdp_tlv));
+			tlv->type = htons((int)type);
+			memcpy(tlv+1, str, max);
+			changed = 1;
+			return data_len += max + sizeof(struct cdp_tlv);
+		}
+	}
+	return 0;
 }
 
+// Address/Management tlv
 size_t CDP::setAddrTLV(enum TLV type, uint32_t ipv4Addr)
 {
 	struct cdp_tlv* tlv = (struct cdp_tlv*)(data+data_len);
 	struct cdp_address_tlv* ainfo = (struct cdp_address_tlv *)(tlv + 1);
 	if (tlv_map.find(type) == tlv_map.end()) {
-		tlv_map[type] = (char*) tlv;
 
+		if (data_len + sizeof(struct cdp_tlv) + sizeof(struct cdp_address_tlv) + 3 < CDP::pack_maxlen) {
 
-		tlv->length = htons(3 + sizeof(struct cdp_address_tlv) + sizeof(struct cdp_tlv));
-		tlv->type = htons((int)type);
+			tlv_map[type] = (char*) tlv;
 
-		ainfo->number = htonl(1);
-		ainfo->data.proto_type = 1;
-		ainfo->data.proto_len = 1;
-		ainfo->data.proto = 0xcc;
-		ainfo->data.addr_len = htons(4);
-		memcpy(&ainfo->data.addr_data[0], &ipv4Addr, 4);
-		return data_len += sizeof(struct cdp_tlv) + sizeof(cdp_address_tlv) + 3;
-	} return 0;
+			tlv->length = htons(3 + sizeof(struct cdp_address_tlv) + sizeof(struct cdp_tlv));
+			tlv->type = htons((int)type);
+
+			ainfo->number = htonl(1);
+			ainfo->data.proto_type = 1;
+			ainfo->data.proto_len = 1;
+			ainfo->data.proto = 0xcc;
+			ainfo->data.addr_len = htons(4);
+			memcpy(&ainfo->data.addr_data[0], &ipv4Addr, 4);
+			return data_len += sizeof(struct cdp_tlv) + sizeof(cdp_address_tlv) + 3;
+		}
+	}
+	return 0;
 }
 
 int CDP::send(pcap_t* handle)
@@ -386,10 +419,11 @@ int CDP::send(pcap_t* handle)
 	if (changed) {
 		struct cdp_packet* data = (cdp_packet *) this->data;
 		data->eth.ether_type = htons(data_len-sizeof(ether_header));
-		data->cdp.checksum = htons(rfc_crc16((const char *) &data->cdp, data_len - sizeof(ether_header) - sizeof(llc_header)));
+		data->cdp.checksum = 0;
+		data->cdp.checksum = htons(~rfc_crc16((const char *) &data->cdp, data_len - sizeof(ether_header) - sizeof(llc_header)));
 		changed = 0;
 	}
-	pcap_inject(handle, (const void*)data, data_len);
+	return pcap_inject(handle, (const void*)data, data_len);
 
 }
 
@@ -407,7 +441,7 @@ void CDP::setTTL(uint8_t seconds)
 		changed = 1;
 	}
 }
-
+// set numeric type tlv, eg. duplex or capabilities tlv
 size_t CDP::setIntTLV(enum TLV type, uint32_t num, int len)
 {
 	struct cdp_tlv* tlv = (struct cdp_tlv*)(data+data_len);
@@ -421,12 +455,17 @@ size_t CDP::setIntTLV(enum TLV type, uint32_t num, int len)
 	}
 
 	if (tlv_map.find(type) == tlv_map.end()) {
-		tlv_map[type] = (char*) tlv;
 
-		tlv->length = htons(sizeof(struct cdp_tlv) + len);
-		tlv->type = htons((int)type);
-		memcpy(tlv+1, &converted, len);
-		changed = 1;
-		return data_len += sizeof(struct cdp_tlv) + len;
-	} else return 0;
+		if (data_len + sizeof(struct cdp_tlv) + len < CDP::pack_maxlen) {
+
+			tlv_map[type] = (char*) tlv;
+
+			tlv->length = htons(sizeof(struct cdp_tlv) + len);
+			tlv->type = htons((int)type);
+			memcpy(tlv+1, &converted, len);
+			changed = 1;
+			return data_len += sizeof(struct cdp_tlv) + len;
+		}
+	}
+	return 0;
 }

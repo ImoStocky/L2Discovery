@@ -8,4 +8,4 @@ set(SOURCE_FILES main.cpp lldpPacket.cpp cdpPacket.cpp)
 add_executable(myL2monitor ${SOURCE_FILES})
 
 target_link_libraries(myL2monitor pcap)
-target_link_libraries(myL2monitor rt)
+target_link_libraries(myL2monitor pthread)
